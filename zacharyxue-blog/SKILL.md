@@ -167,9 +167,27 @@ public/icon-maskable-512.png   主体缩到 80%（Android 裁圆/水滴不切主
 public/favicon-32.png          传统位图兜底
 ```
 
-换图流程：`python3 scripts/make-icons.py <新图>`（支持 png/jpg/webp/svg；svg 走 headless chrome 栅格化）。源图要求：**满幅正方形、≥1024px、主体居中留 8–10%、别自己画圆角或透明边**（iOS 会自己裁圆角，Android maskable 会裁圆形）。
+换图流程（2026-11-29 定为 R2-D2）：
+
+```bash
+# 源图留档在 assets/icon-source.jpg（不进 public，不随站发布）
+python3 scripts/make-icons.py assets/icon-source.jpg \
+  --crop 8,5,1323,1320 --key-white --gradient "#3498db,#2c3e50" --pad 0.07 --shift-y -0.02
+```
+
+| 参数 | 作用 | 本次取值理由 |
+|---|---|---|
+| `--crop L,T,R,B` | 源图像素裁切 | 1329×1689 竖图，取「满宽顶部方形」(8,5,1323,1320) = 头+身+上段腿；实测 32px 下比全身版更认得出 |
+| `--key-white` | 四角泛洪去白底 | 卡通主体有粗黑描边包住，泛洪碰黑即停，白色机身不会误删；**照片/无描边图禁用** |
+| `--gradient` | 对角渐变底 | 用站点品牌 #3498db→#2c3e50，白机器人对比强，且 maskable 需要满幅底 |
+| `--pad` | 常规图标留白 | 0.07；maskable 固定 0.14（主体占 72%，稳在 80% 安全圆内） |
+| `--shift-y` | 垂直微调 | -0.02：半身裁切会让构图偏下，上移 2% 后上下留白才平衡；32px 自动跳过位移 |
+
+- 源图必须留档（`assets/`，不是 `public/`），否则换图后没法用同一套参数重跑。
+- **iOS 会缓存 apple-touch-icon**：部署后要把桌面旧快捷方式删掉重新添加，否则还是旧图标。
+- 浏览器标签页图标仍是 `favicon.svg` 的字母 Z（head 里 svg 排在前面，支持 svg 的浏览器优先用它）；只有首页图标换成了 R2-D2。要统一就把同样图形做成 svg 或调整 head 顺序。
+- manifest 的 `display` 当前 = `browser`（点开还是普通浏览器页）；要 App 式全屏就重跑加 `--display standalone`。
 - 铺底色别用「角落像素」（透明底/白边取到白色）也别用「出现最多的颜色」（渐变图每像素不同，白色边框反而胜出）——用缩到 1×1 的均值，稳。
-- manifest 的 `display` 默认 `browser`（不变行为）；要「像 App 一样全屏打开」就重跑脚本加 `--display standalone`。
 
 ### 邮件讨论卡片（.discuss，零后端）
 文章底部一个 mailto 卡片，链接由 BlogLayout 头部常量生成：
