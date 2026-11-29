@@ -37,7 +37,7 @@ git clone git@github.com:ZacharyXue/Daily-Skills.git zach-skills
 | [reits-dashboard](reits-dashboard/) | 保租房 REITs 看板：全量保租房 REITs 的分派率/P-NAV/出租率/回撤/收缴率「历史区间+当前位置」，数据取自定期报告原文 PDF | 更新保租房REITs看板、季报出来刷新、REITs 有没有性价比 |
 | [data-source-router](data-source-router/) | **统一数据源层**：数据源地图 + SQLite缓存 + Tier路由 + 合规红线。其他 skill 及未来 skill 一律通过本层取数，杜绝重复探索/拿错数据/烧token。覆盖 A股/港股/美股行情与K线(腾讯)、A股财报(东财datacenter)、美股财报(SEC)、宏观(统计局)、GitHub 仓库/Issues/PR/Release/搜索/健康度(REST) | 任何需要拉金融或 IT 数据的任务 |
 | [opencode-go-model-selection](opencode-go-model-selection/) | **opencode-go 模型选择 + 429 排错**：配额机制($12/5h+$30/周+$60/月)、模型性价比(便宜→请求多)、多模态判定、切换主模型、GoUsageLimitError(周配额用尽)排查 | 对话报「iteration/retry backoff」「429配额用尽」、问「哪个模型省钱/有多模态」、切换主模型 |
-| [zacharyxue-blog](zacharyxue-blog/) | 维护 ZacharyXue.github.io Astro 博客：写作偏好（图标多文字少/先提纲）、技术细节、部署 | 写博客、修渲染、发文章 |
+| [zacharyxue-blog](zacharyxue-blog/) | ZacharyXue.github.io 博客**唯一** skill（2026-11-29 合并原 zihao-blog）：写作工作流与引用/原创边界规范、排版偏好、构建与线上验证、目录/图标/表格/代码块/Mermaid 等前端坑 | 写博客、发文章、修渲染、改版式 |
 | [share-card-design](share-card-design/) | 数据分享图设计（小红书竖版）：封面五层框架、矛盾标题生成规则、配色语义、排版压缩顺序、文案套路 | 做小红书/朋友圈数据图、给单只标的出「一图看懂」 |
 | [ttskill-cli](ttskill-cli/) | 天天基金 ttskill CLI 全流程：安装、33 个业务包、取数口径与坑、扫码登录（含 ECS 凭证 patch + cloudflared 隧道登录，见 `references/headless-deploy.md`） | 天天基金/ttskill、基金持仓净值季报、指数估值、服务器上部署登录 |
 | [site-login](site-login/) | 网页数据源登录管理：headless 守护式扫码登录、登录态持久化与复用（适配器：雪球） | 数据源要登录、扫码登录、登录态失效 |
