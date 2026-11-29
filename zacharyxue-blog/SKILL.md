@@ -120,8 +120,23 @@ src/content/wiki/<domain>/<slug>.md     ← 生成物，手改会被覆盖！
 - `article table td:first-child { white-space: nowrap }` 是修「`ls -lah` 被折成 `ls -` + `lah`」的，别删；表格过宽时交给外层横向滚动。
 - 无 JS 时表格仍有 `article table` 自身的边框兜底，不会裸奔。
 
+### 目录：宽屏右侧常驻栏 + 窄屏抽屉（2026-11-29 改版）
+
+同一份 `.toc-sidebar`（`position: fixed`）在两种形态间切换，没有第二份 DOM：
+
+| 屏宽 | 形态 | 实现 |
+|---|---|---|
+| ≥1240px | 正文右**常驻栏** | `right: calc((100vw - var(--max-width)) / 2 - 240px)` + `width: 220px`，与正文恒留 20px 间距；透明底 + 左侧 1px 竖线；自带 `max-height: calc(100vh - 120px)` 内部滚动 |
+| <1240px | 左侧悬浮抽屉 | 原逻辑：`toc-toggle` 展开 + `toc-overlay` 遮罩 + 点击链接收起 |
+
+- JS 里 `window.matchMedia('(min-width: 1240px)')` 用来做「高亮项自动跟随」——常驻栏高度有限，长文（30+ 节）滚动时必须把 `.active` 项挪进可视区，否则高亮跑到框外看不见。**断点数值 CSS 与 JS 必须一起改。**
+- 右栏模式下 `.toc-toggle` / `.toc-overlay` / 顶部 `.toc-inline` 一律 `display: none`（常驻了就不该再有抽屉入口和重复目录）。`.toc-inline` 仍保留给窄屏——它是窄屏首屏的显眼入口。
+- 滚动高亮**不要**用 rAF 门控：headless 与后台标签页 rAF 会被节流，高亮会卡在旧值不更新。每条目录项一次 `getBoundingClientRect`，直接同步算完全够快。
+
+⚠️ **CDP 验高亮态必踩的坑**：headless shell 里 CSS `transition` 不推进，`getComputedStyle().color/backgroundColor` 读到的是**过渡起始值**（即透明/正文色），像素截图里也看不到蓝色——看起来像「样式没生效」。实测教训：`.active` 规则确实命中（`fontWeight` 这类无过渡的属性立刻变了），注入 `*{transition:none!important}` 后颜色立刻是 accent。所以**验交互态先关过渡**，别急着改 CSS。
+
 ### 行内目录块（.toc-inline）
-文章头下方有一个 `<details class="toc-inline">`，**≥3 个 h2/h3 才渲染**（`showInlineToc`）。原因：左侧那个 34px 悬浮抽屉在桌面首屏几乎看不见，长文需要更明显的入口。抽屉（`.toc-sidebar`）保留，两者并存。
+文章头下方有一个 `<details class="toc-inline">`，**≥3 个 h2/h3 才渲染**（`showInlineToc`），只在 <1240px 生效（宽屏已被右侧常驻栏取代，CSS 里 `display: none`）。
 展开态必须保持 `max-height: min(60vh,460px); overflow-y:auto` —— 实测 29 节的长目录展开后会占满整屏、把正文推到屏幕外。
 
 ### 邮件讨论卡片（.discuss，零后端）
@@ -235,7 +250,7 @@ markdown: { rehypePlugins: [rehypeSlug] }
 const { Content, headings } = await post.render();
 <BlogLayout frontmatter={post.data} headings={headings}>
 ```
-3. **`src/layouts/BlogLayout.astro`** — filter h2/h3 (h1 is the title), render a `<nav class="toc">` box under the header, plus a scroll listener that highlights the current section via `.toc-item a.active`. Only shown when there are ≥2 headings (short posts auto-hide).
+3. **`src/layouts/BlogLayout.astro`** — filter h2/h3 (h1 is the title) and render **两处目录**：窄屏左侧抽屉 `.toc-sidebar`（内含 `.toc-list`）+ 顶部折叠块 `.toc-inline`；宽屏（≥1240px）同一个 `.toc-sidebar` 变成正文右侧常驻栏，`.toc-inline` 隐藏。另有一段滚动监听给当前章节打 `.toc-item a.active`（具体细节见上文「目录：宽屏右侧常驻栏 + 窄屏抽屉」）。目录只在 ≥2 个标题时渲染，`.toc-inline` 要 ≥3 个。
 
 Pitfalls:
 - **Don't lose the mermaid inline script when editing BlogLayout.astro** — the `<script is:inline>` that loads mermaid from CDN and runs it lives in the same file. When reshaping the layout (e.g. adding TOC), keep both the mermaid block AND the new scroll script, or diagrams silently stop rendering.
