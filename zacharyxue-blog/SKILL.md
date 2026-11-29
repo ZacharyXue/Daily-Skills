@@ -167,12 +167,14 @@ public/icon-maskable-512.png   主体缩到 80%（Android 裁圆/水滴不切主
 public/favicon-32.png          传统位图兜底
 ```
 
-换图流程（2026-11-29 定为 R2-D2）：
+换图流程（2026-11-29 定为 R2-D2，一条命令全重生成）：
 
 ```bash
-# 源图留档在 assets/icon-source.jpg（不进 public，不随站发布）
-python3 scripts/make-icons.py assets/icon-source.jpg \
-  --crop 8,5,1323,1320 --key-white --gradient "#3498db,#2c3e50" --pad 0.07 --shift-y -0.02
+./scripts/regen-icons.sh      # 参数已固化，换图就替换 assets/icon-source.jpg 再跑
+# 等价手写命令：
+# python3 scripts/make-icons.py assets/icon-source.jpg --crop 8,5,1323,1320 \
+#   --key-white --gradient "#3498db,#2c3e50" --pad 0.07 --shift-y -0.02 \
+#   --favicon-crop 300,5,1030,735
 ```
 
 | 参数 | 作用 | 本次取值理由 |
@@ -182,10 +184,14 @@ python3 scripts/make-icons.py assets/icon-source.jpg \
 | `--gradient` | 对角渐变底 | 用站点品牌 #3498db→#2c3e50，白机器人对比强，且 maskable 需要满幅底 |
 | `--pad` | 常规图标留白 | 0.07；maskable 固定 0.14（主体占 72%，稳在 80% 安全圆内） |
 | `--shift-y` | 垂直微调 | -0.02：半身裁切会让构图偏下，上移 2% 后上下留白才平衡；32px 自动跳过位移 |
+| `--favicon-crop` | 标签页/ico 专用裁切 | 300,5,1030,735（头+肩特写）：**全身图在 16px 下糊成一块蓝白方块**，头肩特写才勉强认得出 |
+
+- **图标已全站统一为 R2-D2**：`favicon.svg`（字母 Z）已删除，head 里只剩 PNG 链接（32 + 192）+ apple-touch-icon + manifest；另生成了 `public/favicon.ico`（16/24/32/48），给 `public/exports/` 那类自包含看板页做兜底（它们没有 icon link，浏览器只会自动请求根目录 ico）。
+- 16px 标签页图标仍是极限尺寸：现有插画再简化也只能到「有颜色层次的小块」，要真正清晰得重画一个极简图形标（蓝圆顶 + 黑单眼）。
 
 - 源图必须留档（`assets/`，不是 `public/`），否则换图后没法用同一套参数重跑。
 - **iOS 会缓存 apple-touch-icon**：部署后要把桌面旧快捷方式删掉重新添加，否则还是旧图标。
-- 浏览器标签页图标仍是 `favicon.svg` 的字母 Z（head 里 svg 排在前面，支持 svg 的浏览器优先用它）；只有首页图标换成了 R2-D2。要统一就把同样图形做成 svg 或调整 head 顺序。
+- 浏览器标签页图标：已统一为 R2-D2（头肩特写版），`favicon.svg` 已删除。
 - manifest 的 `display` 当前 = `browser`（点开还是普通浏览器页）；要 App 式全屏就重跑加 `--display standalone`。
 - 铺底色别用「角落像素」（透明底/白边取到白色）也别用「出现最多的颜色」（渐变图每像素不同，白色边框反而胜出）——用缩到 1×1 的均值，稳。
 
