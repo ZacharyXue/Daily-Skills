@@ -120,24 +120,56 @@ src/content/wiki/<domain>/<slug>.md     ← 生成物，手改会被覆盖！
 - `article table td:first-child { white-space: nowrap }` 是修「`ls -lah` 被折成 `ls -` + `lah`」的，别删；表格过宽时交给外层横向滚动。
 - 无 JS 时表格仍有 `article table` 自身的边框兜底，不会裸奔。
 
-### 目录：宽屏右侧常驻栏 + 窄屏抽屉（2026-11-29 改版）
+### 目录：宽屏右侧常驻栏 / 窄屏正文顶部折叠（2026-11-29 定稿）
 
-同一份 `.toc-sidebar`（`position: fixed`）在两种形态间切换，没有第二份 DOM：
+两个入口，按屏宽互斥，**没有第三份 DOM、没有悬浮按钮**：
 
 | 屏宽 | 形态 | 实现 |
 |---|---|---|
-| ≥1240px | 正文右**常驻栏** | `right: calc((100vw - var(--max-width)) / 2 - 240px)` + `width: 220px`，与正文恒留 20px 间距；透明底 + 左侧 1px 竖线；自带 `max-height: calc(100vh - 120px)` 内部滚动 |
-| <1240px | 左侧悬浮抽屉 | 原逻辑：`toc-toggle` 展开 + `toc-overlay` 遮罩 + 点击链接收起 |
+| ≥1240px | 正文右**常驻栏** | `.toc-sidebar`（`display:none` → 媒体查询里 `display:block; position:fixed`），`right: calc((100vw - var(--max-width)) / 2 - 244px)` + `width: 220px`，与正文恒留 **24px**；透明底 + 左侧 1px 竖线；`max-height: calc(100vh - 120px)` 内部滚动 |
+| <1240px | 正文顶部 `<details class="toc-inline">` | 唯一入口；点目录项后自动 `open=false` 收起，免得展开的目录把正文顶下去 |
+
+**为什么窄屏不再用「左边缘悬浮按钮 + 抽屉 + 遮罩」（2026-11-29 实测定案）**
+
+CDP 在 390 视口实测四家：Starlight=正文顶部 `<details>` "On this page"；Docusaurus=`tocCollapsible tocMobile` 折叠块；MDN="In this article" 内联块；VitePress=顶部 sticky 条里的下拉。**四家无一使用边缘悬浮按钮拉抽屉**，且悬浮按钮会压住正文首行、34px 触摸目标易误触。旧的 `#toc-toggle` / `#toc-overlay` / `#toc-close` 与 `.open` 类已全部删除（grep 全仓无残留），别再恢复。
+
+**桌面端断点数据（1280px，同样是 CDP 实测）**
+
+| 站点 | 正文宽 | 目录位置 | 目录宽 | 与正文间距 | 上右栏的断点 |
+|---|---|---|---|---|---|
+| Starlight | 632 | 右侧 | 300 | 24 | 1280 有 |
+| MDN | 623 | 右侧 sticky@98px | 256 | 48 | ≈1025（1140 已显示） |
+| Docusaurus | 703 | 右侧 sticky@76px | 213 | 32 | 997（自身 fluid，正文 491→703） |
+| VitePress | 604 | 右侧 sticky | 224 | 64 | ≈1280（1200 没有） |
+| **本站** | **720** | 右侧 fixed@84px | **220** | **24** | **1240** |
+
+结论：行业分两派——**fluid 压缩正文**（Docusaurus/MDN，早开右栏但正文被挤到 490–620）与**固定正文宽度**（VitePress，够宽才开）。本站选后者（长文 720px 不缩水），1240px 断点落在两派中间，目录宽 220 也落在行业 213–300 区间内。若以后想覆盖 1152 类小笔电，必须改成 fluid（正文降到 ~620），别再硬塞。
 
 - JS 里 `window.matchMedia('(min-width: 1240px)')` 用来做「高亮项自动跟随」——常驻栏高度有限，长文（30+ 节）滚动时必须把 `.active` 项挪进可视区，否则高亮跑到框外看不见。**断点数值 CSS 与 JS 必须一起改。**
-- 右栏模式下 `.toc-toggle` / `.toc-overlay` / 顶部 `.toc-inline` 一律 `display: none`（常驻了就不该再有抽屉入口和重复目录）。`.toc-inline` 仍保留给窄屏——它是窄屏首屏的显眼入口。
 - 滚动高亮**不要**用 rAF 门控：headless 与后台标签页 rAF 会被节流，高亮会卡在旧值不更新。每条目录项一次 `getBoundingClientRect`，直接同步算完全够快。
 
 ⚠️ **CDP 验高亮态必踩的坑**：headless shell 里 CSS `transition` 不推进，`getComputedStyle().color/backgroundColor` 读到的是**过渡起始值**（即透明/正文色），像素截图里也看不到蓝色——看起来像「样式没生效」。实测教训：`.active` 规则确实命中（`fontWeight` 这类无过渡的属性立刻变了），注入 `*{transition:none!important}` 后颜色立刻是 accent。所以**验交互态先关过渡**，别急着改 CSS。
 
 ### 行内目录块（.toc-inline）
-文章头下方有一个 `<details class="toc-inline">`，**≥3 个 h2/h3 才渲染**（`showInlineToc`），只在 <1240px 生效（宽屏已被右侧常驻栏取代，CSS 里 `display: none`）。
+文章头下方有一个 `<details class="toc-inline">`，**≥3 个 h2/h3 才渲染**（`showInlineToc`），只在 <1240px 生效（宽屏被右侧常驻栏取代，CSS `display: none`）。**窄屏它是唯一目录入口**，别再加悬浮按钮。
 展开态必须保持 `max-height: min(60vh,460px); overflow-y:auto` —— 实测 29 节的长目录展开后会占满整屏、把正文推到屏幕外。
+
+### 站点图标：添加到手机桌面（2026-11-29）
+
+`favicon.svg` 是个字母 Z，手机上「添加到主屏幕」只会显示这个字母/截图。现已补全套：
+
+```
+src/layouts/BaseLayout.astro   head 里：apple-touch-icon(180) + manifest + theme-color + application-name/apple-mobile-web-app-title
+scripts/make-icons.py          一行命令生成整套图标 + site.webmanifest
+public/apple-touch-icon.png    180×180 不透明（iOS 不支持透明）
+public/icon-192 / 512.png      PWA "any"
+public/icon-maskable-512.png   主体缩到 80%（Android 裁圆/水滴不切主体）
+public/favicon-32.png          传统位图兜底
+```
+
+换图流程：`python3 scripts/make-icons.py <新图>`（支持 png/jpg/webp/svg；svg 走 headless chrome 栅格化）。源图要求：**满幅正方形、≥1024px、主体居中留 8–10%、别自己画圆角或透明边**（iOS 会自己裁圆角，Android maskable 会裁圆形）。
+- 铺底色别用「角落像素」（透明底/白边取到白色）也别用「出现最多的颜色」（渐变图每像素不同，白色边框反而胜出）——用缩到 1×1 的均值，稳。
+- manifest 的 `display` 默认 `browser`（不变行为）；要「像 App 一样全屏打开」就重跑脚本加 `--display standalone`。
 
 ### 邮件讨论卡片（.discuss，零后端）
 文章底部一个 mailto 卡片，链接由 BlogLayout 头部常量生成：
@@ -250,7 +282,7 @@ markdown: { rehypePlugins: [rehypeSlug] }
 const { Content, headings } = await post.render();
 <BlogLayout frontmatter={post.data} headings={headings}>
 ```
-3. **`src/layouts/BlogLayout.astro`** — filter h2/h3 (h1 is the title) and render **两处目录**：窄屏左侧抽屉 `.toc-sidebar`（内含 `.toc-list`）+ 顶部折叠块 `.toc-inline`；宽屏（≥1240px）同一个 `.toc-sidebar` 变成正文右侧常驻栏，`.toc-inline` 隐藏。另有一段滚动监听给当前章节打 `.toc-item a.active`（具体细节见上文「目录：宽屏右侧常驻栏 + 窄屏抽屉」）。目录只在 ≥2 个标题时渲染，`.toc-inline` 要 ≥3 个。
+3. **`src/layouts/BlogLayout.astro`** — filter h2/h3 (h1 is the title)，渲染 `.toc-sidebar`（窄屏 `display:none`，≥1240px 变正文右侧常驻栏）+ 顶部折叠块 `.toc-inline`（宽屏隐藏）。另有一段滚动监听给当前章节打 `.toc-item a.active`（细节见上文「目录：宽屏右侧常驻栏 / 窄屏正文顶部折叠」）。目录只在 ≥2 个标题时渲染，`.toc-inline` 要 ≥3 个。
 
 Pitfalls:
 - **Don't lose the mermaid inline script when editing BlogLayout.astro** — the `<script is:inline>` that loads mermaid from CDN and runs it lives in the same file. When reshaping the layout (e.g. adding TOC), keep both the mermaid block AND the new scroll script, or diagrams silently stop rendering.
