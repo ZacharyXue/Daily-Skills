@@ -18,7 +18,7 @@ description: Use when 维护或写作 ZacharyXue.github.io 博客（Astro 5）�
     cd $r && echo "== $r" && git status -sb | head -2 && git log @{u}..HEAD --oneline | wc -l; done
   ```
   **每个仓都要真的看一眼，不要用「其它仓应该没东西」推断**；推送前 `git show HEAD --stat` 核对内容，公开仓额外 `grep -E "career-data|social-data|\.env|token|secret|key"` 确认无敏感路径。
-- **说「push 全部」时（2026-10-10 实测）**：不是只看这几个仓，`find /root -name .git` 盘全部，按三类处理——子皓名下的有 ahead 就推并报 commit 区间；**第三方克隆仓一律不动**（volcano / chaos-mesh / opencode / OpenStock / pytest / TradingAgents / ai-berkshire / open-code-review）；无远端的私有仓（career-data / social-data）只报现状 + 问是否配私有备份，别擅自配。
+- **说「push 全部」时（2026-10-10 实测，2026-11-29 修订）**：不是只看这几个仓，`find /root -name .git` 盘全部，按三类处理——子皓名下的有 ahead 就推并报 commit 区间；**第三方克隆仓一律不动**（volcano / chaos-mesh / opencode / OpenStock / pytest / TradingAgents / ai-berkshire / open-code-review）；**私有数据仓**（`zach-skills/career-data`、`zach-skills/social-data`、`Markdown-Resume/dist`，各自独立 git 仓，远端 = zach-wiki 的 `career-data` / `social-data` / `resume` 分支，git-crypt 加密）有 ahead 就推到同名分支，推后**必须验密文**（clone 后 `head -c 16 <file>` 看到 `GITCRYPT`；注意 zach-wiki 根 `README.md` 是唯一明文文件，「148 字节」这类词会误命中 plaintext grep）。
 - **`ahead N` 可能因引用陈旧报假警**：先 `git fetch` 再判断，别照着假警推别人的仓。
 - **加密仓推送后必须验证远端是密文**：`git clone` 到 /tmp，`head -c 16 <file> | xxd` 看到 `GITCRYPT` 才算数（wiki→zach-wiki 如此验证）。
 - 已装能力：@astrojs/sitemap、pagefind、rehype-slug、shiki 双主题（`astro.config.mjs`）。
