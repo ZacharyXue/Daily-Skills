@@ -39,6 +39,7 @@ git clone git@github.com:ZacharyXue/Daily-Skills.git zach-skills
 | [opencode-go-model-selection](opencode-go-model-selection/) | **opencode-go 模型选择 + 429 排错**：配额机制($12/5h+$30/周+$60/月)、模型性价比(便宜→请求多)、多模态判定、切换主模型、GoUsageLimitError(周配额用尽)排查 | 对话报「iteration/retry backoff」「429配额用尽」、问「哪个模型省钱/有多模态」、切换主模型 |
 | [zacharyxue-blog](zacharyxue-blog/) | ZacharyXue.github.io 博客**唯一** skill（2026-11-29 合并原 zihao-blog）：写作工作流与引用/原创边界规范、排版偏好、构建与线上验证、目录/图标/表格/代码块/Mermaid 等前端坑 | 写博客、发文章、修渲染、改版式 |
 | [share-card-design](share-card-design/) | 数据分享图设计（小红书竖版）：封面五层框架、矛盾标题生成规则、配色语义、排版压缩顺序、文案套路 | 做小红书/朋友圈数据图、给单只标的出「一图看懂」 |
+| [web-to-epub](web-to-epub/) | 网页/文档站 → EPUB：爬清单（sitemap+BFS+版本目录识别）→ 确认范围 → percollate 合并成书 → 逐章校验（字数/代码块/薄页面/结构合规）；含 toepub 封装（语言自动修正、--no-sandbox、Chromium 复用） | 「这个网页转 EPUB」「官网文档做成一本 EPUB」「转成 epub 给我」、给文档站 URL 想离线读 |
 | [ttskill-cli](ttskill-cli/) | 天天基金 ttskill CLI 全流程：安装、33 个业务包、取数口径与坑、扫码登录（含 ECS 凭证 patch + cloudflared 隧道登录，见 `references/headless-deploy.md`） | 天天基金/ttskill、基金持仓净值季报、指数估值、服务器上部署登录 |
 | [site-login](site-login/) | 网页数据源登录管理：headless 守护式扫码登录、登录态持久化与复用（适配器：雪球） | 数据源要登录、扫码登录、登录态失效 |
 | [social-coach](social-coach/) | 社会分寸教练：该说什么/该做什么，底线三条（不刻薄/不说人坏话/不起争执），三大模式 | 社交场景问答、复盘社交失误、拿捏分寸 |
