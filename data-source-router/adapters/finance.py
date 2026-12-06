@@ -108,10 +108,22 @@ def cn_stock_quote(symbol):
     return q.__dict__
 
 def cn_stock_kline(symbol, count=120):
-    """前复权日K。symbol 同上。返回 [{date, open, close, high, low, volume}...]"""
+    """前复权日K。symbol 同上。返回 [{date, open, close, high, low, volume}...]
+
+    ⚠️ 腾讯单次上限硬是 2000 条（2026-12 实测：1900/1950/2000 成功，
+    2100/2200 返回的 data 变成 list，`.get` 直接崩成
+    "'list' object has no attribute 'get'"，还会把域名打进 24h 冷却）。
+    所以这里强制截断；要更长历史请分段拉（见 cn_stock_kline_range）。
+    """
+    TENCNT_MAX = 2000
+    count = min(int(count), TENCNT_MAX)
     r = _req(TENCENT_KLINE.format(symbol=symbol, count=count))
     data = r.json()
-    node = data.get("data", {}).get(symbol, {})
+    root = data.get("data")
+    if not isinstance(root, dict):
+        raise ValueError(f"腾讯K线返回结构异常（count={count} 可能超上限 2000）: "
+                         f"data 类型={type(root).__name__}")
+    node = root.get(symbol, {})
     # qfqday 或 day
     klines = node.get("qfqday") or node.get("day") or []
     out = []
@@ -121,6 +133,7 @@ def cn_stock_kline(symbol, count=120):
             "high": float(row[3]), "low": float(row[4]), "volume": float(row[5]),
         })
     return out
+
 
 # ============ 东财财报 ============
 def cn_financial(code):
