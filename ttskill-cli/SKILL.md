@@ -212,7 +212,14 @@ ttskill skill update <skill_id> --env prod   # 业务包版本落后（HTTP 409 
 - **读持仓基金清单用 `ACCOUNT_HOLDING --action holding_list --body '{}'`**：返回全部持仓（含基金/投顾/活期宝），字段 `pType`(fund/tg/hqb)，过滤投顾(tg, 名如"星际穿越")和 hqb 才能得到纯基金清单。`--action query` 或传 `fund_id` 都不是正确姿势。
 - **无桌面服务器（ECS）部署/登录**：见本 skill 的 **`references/headless-deploy.md`**（凭证文件化 patch、cloudflared 隧道 + 飞书发链接、token 过期重扫）。
   ⚠️ 关键机制：`ttskill login` 的回调是**浏览器发起的 POST**（不是 GET 重定向），所以「让用户复制地址栏 URL」不可行——必须让浏览器能连通到服务器上的 8765 回调服务。
-- **`skill_version_required` 报错**：invoke 返回 `HTTP 409 {"code":"skill_version_required"}` = 该业务的 Skill 包版本落后于服务端。先重试一次（常是偶发），仍失败再 `ttskill skill update <SKILL_ID> --env prod`。
+- **`skill_version_required` 报错**：invoke 返回 `HTTP 409 {"code":"skill_version_required"}` = 该业务的 Skill 包版本落后于服务端。先重试一次（常是偶发），仍失败再升级。
+- **⚠️ `ttskill skill update` / `skill install` 在 ECS 上稳定报 `fetch failed`（2026-12 实测）**：ttskill 内置下载走 Node fetch，对 `skills.tiantianfunds.com` **必失败**（重试 5 次全挂、无日志），但**同样 URL 用 curl 是 200**。诊断要点：`ttskill skill update` 只吐一个 `fetch failed`（无 HTTP 码、`logs/` 目录为空）→ 不是包有问题也不是网络全断（`invoke` 能拿到 409 说明控制面通）。**解法：`scripts/manual_skill_update.py`**：
+  ```bash
+  python3 scripts/manual_skill_update.py            # dry-run，列出落后的包
+  python3 scripts/manual_skill_update.py --apply     # 实际升级
+  ```
+  它走 `skill-package/list` 拿 `urls.download`/`urls.manifest` → curl 下 zip（内建重试，ECS 偶发 SSL exit 35）→ 解压到 `~/.local/share/ttfund-skills/skills/<ID>/<version>/` → 更新 `skills/index.json` 该条记录。升级后 `ttskill status --json` 即显示新版本，`invoke` 恢复正常。**升级前先备份 index.json**。
+  ⚠️ 排查顺序别搞反：先看 `ttskill status --json` 里 `installed[].version` 与 list API 的 `version` 是否一致，**别急着怀疑登录态或网络**——2026-12 本次 `TTFUND_NAV_INFO` 卡在 1.1.2（最新 1.1.7），全部数据接口看起来"报错"，其实只是包过期。
 
 ## 分析工作流
 
