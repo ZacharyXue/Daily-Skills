@@ -94,14 +94,13 @@ def _fmt(v, kind="pct"):
 
 def _summary_md(payload):
     rs = payload["results"]
-    order = {"出局": 0, "观察": 1, "通过": 2, "不适用": 3}
+    order = {"出局": 0, "待复核": 1, "观察": 2, "通过": 3, "不适用": 4}
     rs = sorted(rs, key=lambda r: (order.get(r["verdict"], 9), r["code"]))
+    cnt = {k: sum(1 for r in rs if r["verdict"] == k) for k in order}
     out = [f"# 淘汰清单批量结果（{payload['generated_at']}）",
-           f"\n池子 {payload['pool_size']} 只：出局 {sum(1 for r in rs if r['verdict']=='出局')}、"
-           f"观察 {sum(1 for r in rs if r['verdict']=='观察')}、"
-           f"通过 {sum(1 for r in rs if r['verdict']=='通过')}、"
-           f"不适用 {sum(1 for r in rs if r['verdict']=='不适用')}"
-           + (f"、取数失败 {len(payload['failures'])}" if payload["failures"] else ""),
+           f"\n池子 {payload['pool_size']} 只：" +
+           "、".join(f"{k} {v}" for k, v in cnt.items() if v) +
+           (f"、取数失败 {len(payload['failures'])}" if payload["failures"] else ""),
            "\n| 判定 | 代码 | 名称 | 类型 | 来源 | 触发项 | 关键数字 |",
            "|---|---|---|---|---|---|---|"]
     for r in rs:

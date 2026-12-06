@@ -654,7 +654,19 @@ def screen(code, bench_kind="大盘", deep=False, skip_slow=True, narrative=Fals
         for iid in ("R6", "Y1", "Y2", "Y3", "O2"):
             add(iid, None, "深度核才查")
 
-    # ---- 汇总 ----
+    # 换帅归因提示：R1/R2/R5 都用「基金全部历史净值」算，含前任经理的业绩。
+    # 现任经理任期不足 3 年时，必须在结论里标明，否则会把前任的坑算到现任头上。
+    cur_mgrs = (exp.get("comprehensive_info", {}).get("manager_information") or {}).get(
+        "currentManagerInfos") or []
+    tenure_days = [to_float((m.get("SINFO") or {}).get("TOTALDAYS")) for m in cur_mgrs]
+    tenure_days = [d for d in tenure_days if d]
+    short_tenure = min(tenure_days) if tenure_days else None
+    if short_tenure is not None and short_tenure < 1095:
+        note = f"（⚠️ 含前任历史：现任经理最短任职 {int(short_tenure)} 天，需按任期内重算）"
+        for r in results:
+            if r["id"] in ("R1", "R2", "R5") and r["status"] is True:
+                r["detail"] = str(r["detail"]) + note
+
     hard = [r for r in results if r["level"] == "出局" and r["status"] is True]
     deduct = [r for r in results if r["level"] == "扣分" and r["status"] is True]
     watch = [r for r in results if r["level"] == "观察" and r["status"] is True]
@@ -664,6 +676,12 @@ def screen(code, bench_kind="大盘", deep=False, skip_slow=True, narrative=Fals
     if passive:
         verdict, emoji = "不适用", "⚪"
         summary = f"{ftype}：被动/类固收，不走主动基金淘汰清单"
+    elif hard and short_tenure is not None and short_tenure < 1095 and \
+            all(r["id"] in ("R1", "R2", "R5") for r in hard):
+        # 唯一致命的证据都来自「含前任历史」的指标 → 不能直接判死，必须先按任期内重算
+        verdict, emoji = "待复核", "🟠"
+        summary = (f"触发 {len(hard)} 条硬否决，但全部来自含前任历史的指标"
+                   f"（现任经理仅 {int(short_tenure)} 天）→ 先按任期内重算再说")
     elif hard:
         verdict, emoji = "出局", "🔴"
         summary = f"触发 {len(hard)} 条硬否决：" + "、".join(r["name"] for r in hard)
