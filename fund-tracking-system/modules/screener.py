@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -266,9 +267,12 @@ def check_Y4(exp):
             short.append(f"{m.get('MGRNAME') or si.get('MGRNAME')}({int(days)}天)")
     if len(cur) == 1:
         return (len(short) == 1), (f"唯一经理任职 {short[0]}" if short else "任职已满2年")
+    if short and len(short) < len(cur):
+        return False, (f"共 {len(cur)} 人共管，{'、'.join(short)} 任职不足2年，"
+                       "但有老将带 → 按「有老将带新人」不算未验证")
     return (len(short) == len(cur)), (
-        f"共 {len(cur)} 人共管，其中 {len(short)} 人任职不足2年：{'、'.join(short)}"
-        if short else f"共 {len(cur)} 人共管，任职均超2年")
+        f"共 {len(cur)} 人共管，全部任职不足2年：{'、'.join(short)}" if short
+        else f"共 {len(cur)} 人共管，任职均超2年")
 
 
 def check_Y6(exp):
@@ -283,8 +287,81 @@ def check_Y6(exp):
         return None, "排名数据不足"
     drop = rank["3N"] - rank["1N"]
     hit = drop > 0.30
+    if drop <= 0:
+        return False, (f"近1年排名分位 {rank['1N']:.0%} vs 近3年 {rank['3N']:.0%}，"
+                       f"近期并未变弱（{'反而略好' if drop < 0 else '持平'}）")
     return hit, (f"近1年排名分位 {rank['1N']:.0%} vs 近3年 {rank['3N']:.0%}，"
-                 f"下滑 {drop:.0%}")
+                 f"下滑 {drop:.0%}" + ("　→ 近一年明显掉队" if hit else "（未超 30pt 红线）"))
+
+
+def check_Y2(exp):
+    """资金在撤退：机构占比单季降 > 15pt，或最近 3 期连续净赎回
+
+    口径说明：
+    - 机构占比用 holder_structure_history 的 JGBL（单位是百分点，0.78 = 0.78%）。
+      只看半年报/年报披露（天然半年一档），所以"单季降 15pt"实际是"相邻披露期降 15 个点"。
+    - 净赎回用 cash_flow_and_performance_history 的 NETFLOW（元，季度净申赎额），
+      取最近 3 个报告期全为负才算"连续 3 期"。
+    """
+    fa = exp.get("comprehensive_info", {}).get("fund_profile_archive") or {}
+    hs = trend_by_period(fa.get("holder_structure_history") or [], n=8)
+    inst = [(r.get("FSRQ"), to_float(r.get("JGBL"))) for r in hs]
+    inst = [(d, v) for d, v in inst if v is not None]
+    worst, drop_at = 0.0, None
+    for (d0, v0), (d1, v1) in zip(inst, inst[1:]):
+        if v0 - v1 > worst:
+            worst, drop_at = v0 - v1, (d0, v0, d1, v1)
+
+    cf = trend_by_period(fa.get("cash_flow_and_performance_history") or [], n=8)
+    flows = [(r.get("FSRQ"), to_float(r.get("NETFLOW"))) for r in cf]
+    flows = [(d, v) for d, v in flows if v is not None]
+    last3 = flows[-3:]
+    redeem3 = len(last3) == 3 and all(v < 0 for _, v in last3)
+
+    parts = []
+    if drop_at:
+        d0, v0, d1, v1 = drop_at
+        rel = f"（相对降 {worst / v0:.0%}）" if v0 > 0 else ""
+        parts.append(f"机构占比 {v0:.2f}%（{d0}）→ {v1:.2f}%（{d1}），降 {worst:.2f}pt{rel}")
+    if last3:
+        parts.append("最近 3 期净申赎：" + "、".join(f"{d} {v/1e8:+.1f} 亿" for d, v in last3))
+    if not parts:
+        return None, "持有人结构与申赎历史都拿不到"
+    hit = worst > 15 or redeem3
+    tail = ""
+    if worst > 15:
+        tail += "　→ 机构在单期大幅撤退"
+    if redeem3:
+        tail += "　→ 连续 3 期净赎回，规模在被持续抽水"
+    return hit, "；".join(parts) + tail
+
+
+def check_Y3(exp):
+    """无效折腾：换手 > 300% 且 近3年排名分位 < 50%
+
+    换手率取 invest_style_snapshot.turnover.current（单位 %，75.89 = 75.89%）。
+    规模 < 10 亿时高换手冲击成本可控，但在判据里仍按统一阈值，
+    只在结论文案上标注规模，不做例外放行（口径不许临时改）。
+    """
+    fa = exp.get("comprehensive_info", {}).get("fund_profile_archive") or {}
+    sn = fa.get("invest_style_snapshot") or {}
+    to = sn.get("turnover") or {}
+    cur = to_float(to.get("current"))
+    avg1 = to_float(to.get("avg_1y"))
+    if cur is None:
+        return None, "换手率数据缺失"
+    pi = exp.get("comprehensive_info", {}).get("period_increase") or []
+    rank3 = None
+    for r in pi:
+        if r.get("title") == "3N":
+            rk, tot = to_float(r.get("rank")), to_float(r.get("sc"))
+            if rk and tot:
+                rank3 = 1 - rk / tot
+    if rank3 is None:
+        return None, f"换手 {cur:.0f}%（近1年均值 {avg1:.0f}%）但缺近3年排名，无法判定"
+    hit = cur > 300 and rank3 < 0.50
+    return hit, (f"换手率 {cur:.0f}%（近1年均值 {avg1:.0f}%），近3年同类分位 {rank3:.0%}"
+                 + ("　→ 交易很勤但成绩在中位数以下，成本白花" if hit else ""))
 
 
 def check_Y1(exp):
@@ -321,15 +398,191 @@ def check_Y1(exp):
     return hit, "；".join(parts) + ("" if hit else "（在范围内）")
 
 
+# ==================== R6：季报原文 vs 实际动作（机器给证据，人拍板） ====================
+# 方向词 → +1 加 / -1 减
+DIRECTION_WORDS = {
+    "增持": 1, "加仓": 1, "提高": 1, "增加": 1, "增配": 1, "加大": 1, "提升": 1, "看好": 1,
+    "减持": -1, "减仓": -1, "降低": -1, "减少": -1, "减配": -1, "回避": -1, "低配": -1, "谨慎": -1,
+}
+# 主题词 → 主题代码（对齐 stock_theme_history 的 TOPICCODE）
+THEME_WORDS = {
+    "消费": ("消费", ["消费", "白酒", "食品", "饮料", "家电", "家居", "社服", "零售"]),
+    "科技": ("科技", ["科技", "半导体", "芯片", "人工智能", "AI", "电子", "计算机", "通信", "软件", "算力"]),
+    "医药": ("医药", ["医药", "医疗", "创新药", "生物", "CRO"]),
+    "周期": ("周期", ["周期", "有色", "煤炭", "化工", "钢铁", "资源", "石油", "建材"]),
+    "金融": ("金融", ["金融", "银行", "券商", "保险", "地产", "房地产"]),
+    "新能源": ("新能源", ["新能源", "光伏", "锂电", "电池", "风电", "储能"]),
+    "军工": ("军工", ["军工", "国防"]),
+}
+
+
+def _quarter_end_before(pub_date: str) -> str | None:
+    """报告期 = 发布日期之前最近的季末（季度报告披露在季末后 15-30 天）"""
+    try:
+        y, m, d = int(pub_date[:4]), int(pub_date[5:7]), int(pub_date[8:10])
+    except (ValueError, IndexError):
+        return None
+    q = [(3, 31), (6, 30), (9, 30), (12, 31)]
+    for mm, dd in reversed(q):
+        if (m, d) > (mm, dd + 5):          # 至少隔 5 天，排除当天披露的巧合
+            return f"{y}-{mm:02d}-{dd:02d}"
+    return f"{y-1}-12-31"
+
+
+def _theme_moves(exp, dates):
+    """主题占比在各报告期之间的变动：{(date, topic): delta}"""
+    hist = dict(_theme_history(exp, n=12))
+    out = {}
+    ds = [d for d, _ in sorted(hist.items())]
+    for i in range(1, len(ds)):
+        d0, d1 = ds[i - 1], ds[i]
+        for t in set(hist[d0]) | set(hist[d1]):
+            out[(d1, t)] = hist[d1].get(t, 0) - hist[d0].get(t, 0)
+    return out
+
+
+def check_R6(code, exp, max_reports=4, threshold=0.15):
+    """说的和做的相反：季报原文方向 vs 主题占比实际方向
+
+    ⚠️ 这条**不做全自动判定**。机器只做两件确定性的事：
+      ① 从季报原文里抽出「方向词 + 主题词」的句子（可复核的原文证据）
+      ② 对齐同一报告期主题占比的实际变动
+    输出的 status 是 "review"（待人拍板），不是 True —— 语义判断必须由子皓做，
+    机器拍板会把「他说降低波动」误判成「他减持了消费」这种笑话。
+    """
+    try:
+        from modules.m4_report_narratives import run as pull_reports
+    except ImportError:
+        return None, "M4 报告提取模块不可用"
+    try:
+        res = pull_reports(code, years=2, max_reports=max_reports)
+    except Exception as e:  # noqa: BLE001
+        return None, f"定期报告拉取失败：{type(e).__name__}"
+    tl = res.get("timeline") or []
+    if not tl:
+        return None, "没有取到季报原文（" + "；".join(res.get("gaps") or [])[:120] + "）"
+
+    moves = _theme_moves(exp, None)
+    evidence, conflicts = [], []
+    for rep in tl:
+        period = _quarter_end_before(rep["date"])
+        text = (rep["sections"] or {}).get("投资策略和运作分析") or ""
+        if not text:
+            continue
+        text = re.sub(r"\s+", " ", text)
+        # 先切到「小句」级别：方向词和主题词必须在同一小句里、且中间不隔标点。
+        # 反例（实测误报）：「储蓄金额的不断增加，消费意愿下降」——
+        # 跨逗号匹配会把「增加」错安到「消费」头上，所以必须先切分句。
+        for clause in re.split(r"[，。；、：]", text):
+            d_hits = [(w, v, clause.find(w)) for w, v in DIRECTION_WORDS.items() if w in clause]
+            if not d_hits:
+                continue
+            for topic, (_code, words) in THEME_WORDS.items():
+                sites = [clause.find(w) for w in words if w in clause]
+                if not sites:
+                    continue
+                pos_t = min(sites)
+                # 方向词必须紧邻主题词（前置 ≤8 字或后置 ≤6 字），否则不是修饰关系
+                cand = [(w, v, p) for w, v, p in d_hits
+                        if (p <= pos_t and pos_t - p <= 8) or (p > pos_t and p - pos_t <= 6)]
+                if not cand:
+                    continue
+                w, dv, _p = min(cand, key=lambda x: abs(x[2] - pos_t))
+                delta = moves.get((period, topic))
+                ev = {"report": rep["date"], "period": period, "topic": topic,
+                      "quote": clause.strip()[:160], "direction": "加" if dv > 0 else "减",
+                      "word": w, "theme_delta": delta}
+                evidence.append(ev)
+                if delta is None:
+                    continue
+                if (dv > 0 and delta < -threshold) or (dv < 0 and delta > threshold):
+                    conflicts.append(ev)
+                break
+
+    if not evidence:
+        return False, (f"已比对 {len(tl)} 期季报原文，未抽到「方向词+主题词」的可判定句子"
+                       "（原文可能只谈宏观不谈仓位，需人读）")
+    lines = []
+    for ev in conflicts[:6]:
+        lines.append(f"{ev['period']} 报告（{ev['report']} 披露）说「{ev['word']}」"
+                     f"{ev['topic']}，实际主题占比 {ev['theme_delta']:+.0%}"
+                     f"　原文: {ev['quote']}")
+    if conflicts:
+        return "review", (f"⚠️ 发现 {len(conflicts)} 处「说的方向和做的方向相反」的候选，"
+                          f"共抽出 {len(evidence)} 条方向陈述。需人来拍板：\n" + "\n".join(lines))
+    sample = [f"{ev['period']} {ev['word']}{ev['topic']}"
+              + (f"（实际 {ev['theme_delta']:+.0%}）" if ev['theme_delta'] is not None else "（无同期主题数据）")
+              for ev in evidence[:6]]
+    return "review", (f"抽出 {len(evidence)} 条「方向词+主题词」陈述，"
+                      f"与同期主题变动**没有**超过 {threshold:.0%} 的直接矛盾；"
+                      "但语义一致性仍需人读原文（机器只做方向对账）。\n"
+                      "抽到的陈述样例：" + "；".join(sample))
+
+
+def check_O2(code, exp, max_reports=4, threshold=0.15):
+    """主题剧烈摆动（无解释）：单季主题变动 > 15pt，但季报原文里没提这个主题
+
+    与 R6 同源（都要季报原文），区别：
+      R6 看「说了 A 方向、做了 -A」  → 矛盾
+      O2 看「做了大动作、一个字没说」→ 不解释
+    只做观察，不参与出局判定。
+    """
+    try:
+        from modules.m4_report_narratives import run as pull_reports
+    except ImportError:
+        return None, "M4 报告提取模块不可用"
+    try:
+        res = pull_reports(code, years=2, max_reports=max_reports)
+    except Exception as e:  # noqa: BLE001
+        return None, f"定期报告拉取失败：{type(e).__name__}"
+    tl = res.get("timeline") or []
+    if not tl:
+        return None, "没有取到季报原文"
+    texts = {}
+    for rep in tl:
+        period = _quarter_end_before(rep["date"])
+        t = (rep["sections"] or {}).get("投资策略和运作分析") or ""
+        if period and t:
+            texts[period] = re.sub(r"\s+", "", t)
+
+    moves = _theme_moves(exp, None)
+    silent = []
+    for (period, topic), delta in moves.items():
+        if abs(delta) <= threshold or period not in texts:
+            continue
+        words = THEME_WORDS.get(topic, ("", []))[1]
+        if any(w in texts[period] for w in words) or topic in texts[period]:
+            continue
+        silent.append((period, topic, delta))
+    if not silent:
+        return False, (f"已比对 {len(texts)} 期：超过 {threshold:.0%} 的主题变动都在季报里被提到过，"
+                       "没有「大动作不作声」的情况")
+    silent.sort(key=lambda x: -abs(x[2]))
+    detail = "；".join(f"{d}「{t}」{v:+.0%}，季报未提及" for d, t, v in silent[:4])
+    return True, detail + "　→ 动作很大但原文没解释，需要问他为什么"
+
+
 # ==================== 主流程 ====================
-def screen(code, bench_kind="大盘", deep=False, skip_slow=True):
+def screen(code, bench_kind="大盘", deep=False, skip_slow=True, narrative=False):
     ident_items, prof, fp = nav_items(code)
     fund = NavSeries.from_items(ident_items)
+    if fund.n < 60:
+        raise RuntimeError(f"净值序列不足（{fund.n} 条，可能是境外份额/新成立），无法计算回撤与夏普")
     name = prof.get("fund_name") or code
     ki = prof.get("fund_type") or ""
 
     d, fp_bi = base_infos(code)
     basic, exp = d["basic"], d["expansion"]
+
+    # 淘汰清单只对「主动权益」生效。指数/ETF 联接/货币/纯债 的判据完全不同
+    # （主动基金的存在前提是战胜指数；指数基金的存在意义本来就是复制指数）。
+    ftype = basic.get("FTYPE") or ki or ""
+    # 注意用单字「债」：某类产品的 FTYPE 是「QDII-纯债」「混合型-偏债」，
+    # 不含「债券」二字，用「债券」会漏判成主动权益（实测 007360/010742 被误判）。
+    passive = any(w in ftype for w in ("指数", "ETF", "货币", "债", "商品", "QDII-FOF"))
+    # 主动 QDII（投海外/全球）不能拿沪深300当尺子：市场、货币、交易时段都不同，
+    # 硬比会得出「全球资源基金打不过沪深300」这种没意义的结论。
+    overseas = (not passive) and "QDII" in ftype
 
     rows = trend_by_period(exp.get("comprehensive_info", {}).get("fund_profile_archive", {})
                            .get("asset_scale_history") or [], n=60)
@@ -348,26 +601,55 @@ def screen(code, bench_kind="大盘", deep=False, skip_slow=True):
         results.append({**spec, "status": status, "detail": detail})
 
     # ---- quick 项 ----
-    add("R1", *check_R1(fund, bench, bench_name))
-    add("R7", *check_R7(exp))
-    add("R2", *check_R2(fund))
+    if passive:
+        if "债" in ftype or "货币" in ftype:
+            guide = "固收/货币类不走主动权益淘汰清单，按「年化≥3%、回撤≤5%」单独评估"
+        else:
+            guide = "指数/ETF 类不走主动权益淘汰清单，按「跟踪误差/费率/流动性」评估"
+        for iid in ("R1", "R7", "R2", "R5", "R4", "R6", "Y4"):
+            add(iid, None, f"{ftype}：{guide}")
+    else:
+        if overseas:
+            for iid in ("R1", "R5"):
+                add(iid, None, f"主动 QDII（{ftype}）：投海外市场，沪深300 不是它的尺子，"
+                               "本地基准缺位 → 不判（要看应拿 MSCI 世界/标普500/行业指数基金比）")
+        else:
+            add("R1", *check_R1(fund, bench, bench_name))
+            add("R5", *check_R5(fund, bench, bench_name))
+        add("R7", *check_R7(exp))
+        add("R2", *check_R2(fund))
+        add("Y4", *check_Y4(exp))
     if skip_slow:
         add("R3", None, "快筛模式跳过（需逐只拉个股成交额，较慢）")
     else:
         add("R3", *check_R3(code, basic, exp, peak_scale))
-    add("R5", *check_R5(fund, bench, bench_name))
     add("Y5", *check_Y5(cur_scale))
-    add("Y4", *check_Y4(exp))
-    add("Y6", *check_Y6(exp))
+    if passive:
+        add("Y6", None, "指数/固收产品排名口径与主动不同，不套用")
+    else:
+        add("Y6", *check_Y6(exp))
 
     # ---- deep 项 ----
-    # 身份错位 / 主题突变用持仓+主题历史就能判，不需要额外取数 → 始终查
-    add("R4", *check_R4(name, exp))
-    add("O1", *check_O1(exp))
+    # 身份错位 / 主题突变用持仓+主题历史就能判，不需要额外取数 → 始终查（被动类除外）
+    if passive:
+        add("R4", None, "被动产品无「身份错位」概念")
+        add("O1", None, "指数/固收产品不做主题断层判断（成分变动是调指数，不是经理换风格）")
+    else:
+        add("R4", *check_R4(name, exp))
+        add("O1", *check_O1(exp))
     if deep:
         add("Y1", *check_Y1(exp))
-        for iid in ("R6", "Y2", "Y3", "O2"):
-            add(iid, None, "待接入（需季报原文语义比对 / 申赎历史 / 换手率）")
+        add("Y2", *check_Y2(exp))
+        add("Y3", *check_Y3(exp))
+        if passive:
+            add("R6", None, "被动产品不适用")
+            add("O2", None, "被动产品不适用")
+        elif narrative:
+            add("R6", *check_R6(code, exp))
+            add("O2", *check_O2(code, exp))
+        else:
+            add("R6", None, "需 --narrative（要下载季报 PDF 抽原文，约 20-40 秒）")
+            add("O2", None, "需 --narrative（与 R6 同源）")
     else:
         for iid in ("R6", "Y1", "Y2", "Y3", "O2"):
             add(iid, None, "深度核才查")
@@ -376,8 +658,13 @@ def screen(code, bench_kind="大盘", deep=False, skip_slow=True):
     hard = [r for r in results if r["level"] == "出局" and r["status"] is True]
     deduct = [r for r in results if r["level"] == "扣分" and r["status"] is True]
     watch = [r for r in results if r["level"] == "观察" and r["status"] is True]
+    review = [r for r in results if r["status"] == "review"]
+    checked = [r for r in results if r["status"] in (True, False)]
 
-    if hard:
+    if passive:
+        verdict, emoji = "不适用", "⚪"
+        summary = f"{ftype}：被动/类固收，不走主动基金淘汰清单"
+    elif hard:
         verdict, emoji = "出局", "🔴"
         summary = f"触发 {len(hard)} 条硬否决：" + "、".join(r["name"] for r in hard)
     elif len(deduct) >= 3:
@@ -388,9 +675,13 @@ def screen(code, bench_kind="大盘", deep=False, skip_slow=True):
         summary = f"{len(deduct)} 条严重扣分：" + "、".join(r["name"] for r in deduct)
     else:
         verdict, emoji = "通过", "🟢"
-        summary = "已查项均未触发否决"
+        summary = f"已查 {len(checked)} 项均未触发否决"
 
-    return {"code": code, "name": name, "type": ki, "verdict": verdict, "emoji": emoji,
+    if review:
+        summary += f"；另有 {len(review)} 项需人拍板（{ '、'.join(r['name'] for r in review) }）"
+
+    return {"code": code, "name": name, "type": ftype, "passive": passive, "overseas": overseas,
+            "verdict": verdict, "emoji": emoji,
             "summary": summary, "items": results,
             "scale": {"current_yi": cur_scale, "peak_yi": peak_scale},
             "bench": bench_name, "fingerprints": [fp, fp_bi]}
@@ -409,12 +700,14 @@ def print_human(res):
             continue
         print(f"\n  ── {lvl}项 ──")
         for r in grp:
-            mark = {True: "✗触发", False: "✓通过", "skip": "—跳过", None: "—跳过"}.get(r["status"], "—")
+            mark = {True: "✗触发", False: "✓通过", "review": "⚠️需人读"}.get(r["status"], "—跳过")
             print(f"    [{mark}] {r['id']} {r['name']}（{r['stage']}）")
-            print(f"           {r['detail']}")
+            for ln in str(r["detail"]).split("\n"):
+                print(f"           {ln}")
 
 
 if __name__ == "__main__":
     code = sys.argv[1] if len(sys.argv) > 1 else "005827"
     deep = "--deep" in sys.argv
-    print_human(screen(code, deep=deep))
+    narrative = "--narrative" in sys.argv
+    print_human(screen(code, deep=deep or narrative, narrative=narrative))
