@@ -1,0 +1,11 @@
+# 私有数据：持仓清单与快照绝不入公开仓
+list.yaml
+list.local.yaml
+baseline/
+snapshots/
+out/
+*.private.*
+
+# 运行产物
+__pycache__/
+*.pyc
