@@ -86,10 +86,16 @@ def _pearson(a, b):
     return sum((a[i] - ma) * (b[i] - mb) for i in range(len(a))) / (va ** 0.5 * vb ** 0.5)
 
 
-def fetch_yardsticks(weeks_back=260):
-    """从 data-source-router 拉各标尺指数日线（失败单个不影响整体）"""
+def fetch_yardsticks(weeks_back=260, days=None):
+    """从 data-source-router 拉各标尺指数日线（失败单个不影响整体）
+
+    ⚠️ days 必须覆盖基金成立以来的全程，否则分年度归因会把「指数还没数据」
+    的那几个月直接丢掉。踩过：005827 的 2019 年只从 2 月开始有指数数据，
+    1 月收益被丢，导致 2019 年算成 +18%（真实 +55%）。
+    """
     import data_router as R
-    days = weeks_back * 7 + 30
+    if days is None:
+        days = weeks_back * 7 + 30
     out, fails = {}, []
     for name, (sym, desc) in YARDSTICKS.items():
         try:
@@ -167,7 +173,9 @@ def run(code, *, weeks_back=260, name=None):
     nav = NavSeries.from_items(items)
     fund_w = _weekly_from_nav(nav)
 
-    yards, fails = fetch_yardsticks(weeks_back)
+    # 指数历史要覆盖基金全程（+60天缓冲），否则早年月份会被静默丢掉
+    span_days = (nav.end - nav.start).days + 60
+    yards, fails = fetch_yardsticks(weeks_back, days=max(span_days, weeks_back * 7 + 30))
 
     # 只保留重叠周
     def common_weeks(other):
