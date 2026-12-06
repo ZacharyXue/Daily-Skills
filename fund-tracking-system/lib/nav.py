@@ -243,13 +243,18 @@ class NavSeries:
         }
 
     def rolling_mdd(self, window_years: float = 1.0):
-        """滚动窗口内的最大回撤分布 —— 回答「持有一年里最坏要承受多深回撤」
+        """滚动窗口内的最大回撤**深度分布**（正数 = 跌幅，越大越深）
 
-        比单点 MDD 更贴近「回撤不能太大」这个问题：单点 MDD 只给一次极值，
-        滚动分布给的是「随便哪一天买入，持有一年内平均/最坏会亏多少」。
+        回答子皓的问题：「持有一年，回撤大概落在什么范围、极端能有多深」。
+
+        输出分位按**深度**口径（不是负数分位），语义是：
+          p50   = 一半的持有一年窗口，回撤不超过这个深度
+          p90   = 90% 的窗口不超过（一般情形下的"大概范围上限"）
+          p95   = 95% 的窗口不超过（**极端情形**，子皓要的口径）
+          worst = 历史最差
         """
         span = int(round(window_years * 365.25))
-        vals = []
+        depths = []
         for i in range(self.n):
             j = self._value_on_or_before(self.dates[i] + timedelta(days=span))
             if j is None or j <= i:
@@ -258,16 +263,32 @@ class NavSeries:
             for k in range(i, j + 1):
                 peak = max(peak, self.ljjz[k])
                 worst = min(worst, self.ljjz[k] / peak - 1)
-            vals.append(worst)
-        if len(vals) < 30:
+            depths.append(-worst)  # 转成正数深度
+        if len(depths) < 30:
             return None
         return {
             "window_years": window_years,
-            "samples": len(vals),
-            "worst": min(vals),
-            "p10": self._pct(vals, 0.10),
-            "median": self._pct(vals, 0.50),
-            "p90": self._pct(vals, 0.90),
+            "samples": len(depths),
+            "median": self._pct(depths, 0.50),
+            "p90": self._pct(depths, 0.90),
+            "p95": self._pct(depths, 0.95),
+            "worst": max(depths),
+            "mildest": min(depths),
+        }
+
+    def mdd_range(self, window_years: float = 1.0):
+        """一句话式「回撤范围」（子皓 2026-12：只要范围就够，不用单点值）"""
+        d = self.rolling_mdd(window_years)
+        if not d:
+            return None
+        return {
+            "typical": f"{d['median']:.0%}",
+            "normal_upper": f"{d['p90']:.0%}",
+            "extreme": f"{d['p95']:.0%}",
+            "worst": f"{d['worst']:.0%}",
+            "text": (f"持有{window_years:g}年：典型回撤 {d['median']:.0%}，"
+                     f"90% 情况不超 {d['p90']:.0%}，P95 极端 {d['p95']:.0%}，"
+                     f"历史最差 {d['worst']:.0%}"),
         }
 
     def drawdown_cycles(self, threshold: float = 0.10):
