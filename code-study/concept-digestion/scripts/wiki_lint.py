@@ -14,7 +14,24 @@ import sys
 import pathlib
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/root/wiki")
-pages = sorted(list(root.glob("concepts/**/*.md")) + list(root.glob("entities/*.md")))
+
+
+def collect():
+    """递归扫三个目录；.raw.md 是留档文件（无 frontmatter），单独统计不参与检查。"""
+    allmd = []
+    for pat in ("concepts/**/*.md", "entities/**/*.md", "queries/**/*.md"):
+        allmd += list(root.glob(pat))
+    return sorted(p for p in allmd if not p.name.endswith(".raw.md")), \
+           sorted(p for p in allmd if p.name.endswith(".raw.md"))
+
+
+def strip_code(text):
+    """围栏代码块与行内代码里的 [[...]] 不是 wikilink（BuildKit 的 [[worker.oci.gcpolicy]] 这类 TOML 语法）"""
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    return re.sub(r"`[^`\n]*`", "", text)
+
+
+pages, raws = collect()
 names = {p.stem for p in pages}
 index_txt = (root / "index.md").read_text(encoding="utf-8")
 index_count = len(re.findall(r"^- \[\[", index_txt, flags=re.M))
@@ -22,7 +39,7 @@ index_count = len(re.findall(r"^- \[\[", index_txt, flags=re.M))
 broken, unregistered, issues = [], [], []
 for p in pages:
     text = p.read_text(encoding="utf-8")
-    body = re.sub(r"^---.*?---", "", text, count=1, flags=re.S)
+    body = strip_code(re.sub(r"^---.*?---", "", text, count=1, flags=re.S))
     links = re.findall(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]", body)
     if len(links) < 2:
         issues.append(f"{p.name}: 出链 {len(links)} < 2")
@@ -35,7 +52,7 @@ for p in pages:
     if f"[[{p.stem}|" not in index_txt and f"[[{p.stem}]]" not in index_txt:
         unregistered.append(p.stem)
 
-print(f"页面 {len(pages)} | index 登记 {index_count}")
+print(f"页面 {len(pages)} | index 登记 {index_count} | 留档 .raw.md {len(raws)}")
 print(f"断链 {len(broken)}:", broken or "无")
 print(f"未登记 {len(unregistered)}:", unregistered or "无")
 print(f"其它问题 {len(issues)}:", issues or "无")
