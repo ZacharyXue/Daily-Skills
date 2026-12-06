@@ -34,6 +34,9 @@ CHECKLIST = [
     {"id": "R1", "stage": "quick", "level": "出局", "name": "打不过指数",
      "why": "主动基金的存在前提就是战胜指数。三项全输 = 没有任何理由买它",
      "rule": "近5年 vs 真实指数基金：年化 / 夏普 / 最大回撤 三项全输"},
+    {"id": "R7", "stage": "quick", "level": "出局", "name": "长期同类垫底",
+     "why": "连同类大多数都打不过，说明在它自己那个赛道上都不是好手——这比输给指数更直接",
+     "rule": "近3年与近5年 同类排名分位 均 < 25%（= 排在同类后 75%）"},
     {"id": "R2", "stage": "quick", "level": "出局", "name": "成绩靠一次押注",
      "why": "剔除最好一年后就撑不起来 = 不是能力，是赌对了一次风格",
      "rule": "剔除最好一年后，剩余年份平均每年 < 3%"},
@@ -109,6 +112,82 @@ def check_R1(fund, bench, bench_name):
     detail = (f"近5年三项全输「{bench_name}」：{'；'.join(lost)}" if hit
               else f"近5年 {len(lost)}/3 项落后「{bench_name}」" + (f"（{'；'.join(lost)}）" if lost else ""))
     return hit, detail
+
+
+def check_R7(exp):
+    """长期同类垫底：近3年与近5年排名分位都 < 25%"""
+    pi = exp.get("comprehensive_info", {}).get("period_increase") or []
+    q = {}
+    for r in pi:
+        t = r.get("title")
+        rk, tot = to_float(r.get("rank")), to_float(r.get("sc"))
+        if t in ("1N", "3N", "5N") and rk and tot:
+            q[t] = (1 - rk / tot, int(rk), int(tot))
+    if "3N" not in q or "5N" not in q:
+        return None, "排名数据不足（缺近3年或近5年）"
+    hit = q["3N"][0] < 0.25 and q["5N"][0] < 0.25
+    return hit, (f"近3年排 {q['3N'][1]}/{q['3N'][2]}（分位 {q['3N'][0]:.0%}）、"
+                 f"近5年排 {q['5N'][1]}/{q['5N'][2]}（分位 {q['5N'][0]:.0%}）"
+                 + ("　→ 长期在同类后 1/4" if hit else ""))
+
+
+def _theme_history(exp, n=8):
+    """主题占比历史（dict{日期:[rows]}）→ [(日期, {主题:占比})] 升序"""
+    fa = exp.get("comprehensive_info", {}).get("fund_profile_archive") or {}
+    sth = fa.get("stock_theme_history") or {}
+    if not isinstance(sth, dict):
+        return []
+    out = []
+    for date in sorted(sth)[-n:]:
+        row = {}
+        for r in sth[date] or []:
+            v = to_float(r.get("PCTNV"))
+            if v is not None:
+                row[r.get("TOPICCODE")] = v / 100
+        if row:
+            out.append((date, row))
+    return out
+
+
+INDUSTRY_WORDS = ("消费", "白酒", "医药", "医疗", "科技", "芯片", "半导体", "新能源",
+                  "军工", "金融", "地产", "银行", "证券", "有色", "煤炭", "化工",
+                  "农业", "食品", "饮料", "汽车", "机械", "传媒", "环保", "信息")
+
+
+def check_R4(name, exp):
+    """身份错位：挂全市场的牌子，实际长期压单一主题"""
+    if any(w in (name or "") for w in INDUSTRY_WORDS):
+        return None, f"名称含行业词，属于明确的行业基金 → 不算身份错位（应按行业基金的标准、当卫星仓评估）"
+    hist = _theme_history(exp)
+    if not hist:
+        return None, "没有主题历史数据"
+    peak_t, peak_v, peak_d = None, 0, None
+    for date, row in hist:
+        for t, v in row.items():
+            if v > peak_v:
+                peak_t, peak_v, peak_d = t, v, date
+    hit = peak_v > 0.50
+    return hit, (f"名称/类型未限定行业（全市场定位），但近 {len(hist)} 期里"
+                 f"最高单一主题是「{peak_t}」{peak_v:.0%}（{peak_d}）"
+                 + ("　→ 实际是单一行业押注，不是全市场选手" if hit else ""))
+
+
+def check_O1(exp):
+    """换人后风格断层：用主题结构的突变近似（主题最大变动幅度）"""
+    hist = _theme_history(exp)
+    if len(hist) < 3:
+        return None, "主题历史不足 3 期"
+    worst_gap, at_date, at_topic = 0, None, None
+    for i in range(1, len(hist)):
+        d0, r0 = hist[i - 1]
+        d1, r1 = hist[i]
+        for t in set(r0) | set(r1):
+            gap = abs(r1.get(t, 0) - r0.get(t, 0))
+            if gap > worst_gap:
+                worst_gap, at_date, at_topic = gap, d1, t
+    hit = worst_gap > 0.15
+    return hit, (f"最大单期主题变动：「{at_topic}」在 {at_date} 一期变了 {worst_gap:.0%}"
+                 + ("　→ 组合逻辑发生过突变" if hit else ""))
 
 
 def check_R2(nav):
@@ -209,17 +288,37 @@ def check_Y6(exp):
 
 
 def check_Y1(exp):
+    """持仓过于集中。
+
+    ⚠️ 不能用证监会大类行业（制造业/电力热力…）判「单一行业」——
+    实测会误杀：005827 的「制造业 45.1%」里同时装着茅台、汾酒、五粮液、
+    川投能源、新易盛，横跨白酒/公用/通信，把它当"单一行业超40%"是错的。
+    正确口径用**主题集中度**（消费/科技/周期/医药…），并用多期取峰值。
+    """
     fh = exp.get("comprehensive_info", {}).get("fund_profile_holdings") or {}
     stk = (fh.get("heavyweight_position_latest") or {}).get("fundStocks") or []
-    if not stk:
-        return None, "前十大拿不到（FOF/联接/债基？）"
-    top10 = sum((to_float(s.get("JZBL")) or 0) for s in stk) / 100
-    sec = [s for s in (fh.get("sector_allocation") or [])
-           if (s.get("HYMC") or "").strip() not in ("合计", "总计", "小计", "")]
-    top_ind = max(((to_float(s.get("ZJZBL")) or 0) / 100, s.get("HYMC")) for s in sec) if sec else (0, None)
-    hit = top10 > 0.65 or top_ind[0] > 0.40
-    return hit, (f"前十大合计 {top10:.1%}、最大行业「{top_ind[1]}」{top_ind[0]:.1%}"
-                 f"（{'超红线' if hit else '在范围内'}）")
+    parts = []
+    hit = False
+    if stk:
+        top10 = sum((to_float(s.get("JZBL")) or 0) for s in stk) / 100
+        parts.append(f"前十大合计 {top10:.1%}")
+        if top10 > 0.65:
+            hit = True
+            parts.append("前十大超 65% 红线")
+    hist = _theme_history(exp)
+    if hist:
+        peak_t, peak_v = None, 0
+        for _d, row in hist:
+            for t, v in row.items():
+                if v > peak_v:
+                    peak_t, peak_v = t, v
+        parts.append(f"单期最高主题「{peak_t}」{peak_v:.0%}")
+        if peak_v > 0.50:
+            hit = True
+            parts.append("单一主题超 50% 红线")
+    if not parts:
+        return None, "持仓与主题都拿不到（FOF/联接/债基？）"
+    return hit, "；".join(parts) + ("" if hit else "（在范围内）")
 
 
 # ==================== 主流程 ====================
@@ -250,6 +349,7 @@ def screen(code, bench_kind="大盘", deep=False, skip_slow=True):
 
     # ---- quick 项 ----
     add("R1", *check_R1(fund, bench, bench_name))
+    add("R7", *check_R7(exp))
     add("R2", *check_R2(fund))
     if skip_slow:
         add("R3", None, "快筛模式跳过（需逐只拉个股成交额，较慢）")
@@ -261,12 +361,15 @@ def screen(code, bench_kind="大盘", deep=False, skip_slow=True):
     add("Y6", *check_Y6(exp))
 
     # ---- deep 项 ----
+    # 身份错位 / 主题突变用持仓+主题历史就能判，不需要额外取数 → 始终查
+    add("R4", *check_R4(name, exp))
+    add("O1", *check_O1(exp))
     if deep:
         add("Y1", *check_Y1(exp))
-        for iid in ("R4", "R6", "Y2", "Y3", "O1", "O2"):
-            add(iid, None, "待接入（需要风格归因 / 申赎历史 / 换手率）")
+        for iid in ("R6", "Y2", "Y3", "O2"):
+            add(iid, None, "待接入（需季报原文语义比对 / 申赎历史 / 换手率）")
     else:
-        for iid in ("R4", "R6", "Y1", "Y2", "Y3", "O1", "O2"):
+        for iid in ("R6", "Y1", "Y2", "Y3", "O2"):
             add(iid, None, "深度核才查")
 
     # ---- 汇总 ----
